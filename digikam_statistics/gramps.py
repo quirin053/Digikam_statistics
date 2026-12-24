@@ -52,6 +52,7 @@ class Person:
     dead: bool = False
     parent_in: list[str] = field(default_factory=list)
     child_of: list[str] = field(default_factory=list)
+    events: list[tuple[str, GDate]] = field(default_factory=list)  # alle datierten Ereignisse
 
     @property
     def name(self) -> str:
@@ -65,6 +66,9 @@ class Family:
     children: list[str]
     married: bool = False
     wedding: GDate | None = None
+    divorced: bool = False
+    divorce: GDate | None = None
+    events: list[tuple[str, GDate]] = field(default_factory=list)
 
 
 @dataclass
@@ -243,6 +247,8 @@ def _person(node: ET.Element, events: dict) -> Person:
         person.dead = person.dead or kind in ("Death", "Burial", "Cremation")
         if found.get(kind) is None:
             found[kind] = when
+        if when:
+            person.events.append((kind, when))
     person.birth = found.get("Birth")
     if person.birth is None:
         baptism = found.get("Baptism") or found.get("Christening")
@@ -269,6 +275,11 @@ def _family(node: ET.Element, events: dict, persons: dict[str, Person]) -> Famil
         if kind == "Marriage":
             family.married = True
             family.wedding = family.wedding or when
+        elif kind in ("Divorce", "Annulment"):
+            family.divorced = True
+            family.divorce = family.divorce or when
+        if when:
+            family.events.append((kind, when))
     return family
 
 

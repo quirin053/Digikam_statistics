@@ -11,6 +11,8 @@ import sqlite3
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from .occasions import in_year
+
 SCHEMA = """
 CREATE TABLE AlbumRoots (id INTEGER PRIMARY KEY, label TEXT, status INTEGER NOT NULL, type INTEGER NOT NULL,
     identifier TEXT, specificPath TEXT, caseSensitivity INTEGER, UNIQUE(identifier, specificPath));
@@ -78,6 +80,11 @@ FAMILIES = [
     ("daniel", "julia", "2014-09-06", ["emma", "jonas"]),
     (None, "nina", None, ["leni"]),
 ]
+EVENTS = [  # „Einschulung“ steht für einen selbst angelegten Ereignistyp
+    ("julia", "Baptism", "1988-07-03"), ("julia", "Einschulung", "1994-09-13"), ("lukas", "Confirmation", "2005-05-08"),
+    ("nina", "Graduation", "2016-07-15"), ("emma", "Baptism", "2016-06-12"), ("jonas", "Baptism", "2019-10-20"),
+    ("emma", "Einschulung", "2022-09-13"), ("heinrich", "Retirement", "1997-04-30"),
+]
 FRIENDS = {"Mehmet Yılmaz": (2008, 9), "Sarah Klein": (2010, 7), "Oskar Lindqvist": (2016, 3)}
 
 CAMERAS = [  # von, bis, Marke, Modell, Objektiv, Breite, Höhe
@@ -132,6 +139,7 @@ def gramps_xml() -> str:
 
     for number, (key, (given, surname, gender, born, died, _name, _weight)) in enumerate(PEOPLE.items()):
         refs = [event("Birth", born)] + ([event("Death", died)] if died else [])
+        refs += [event(kind, when) for who, kind, when in EVENTS if who == key]
         people.append(
             f'<person handle="_{key}" change="0" id="I{number:04}"><gender>{gender}</gender><name type="Birth Name">'
             f"<first>{given}</first><surname>{surname}</surname></name>"
@@ -187,6 +195,12 @@ def _fill(db: sqlite3.Connection, count: int, today: date, rng: random.Random) -
     for name, (year, weight) in FRIENDS.items():
         cast.append((tags(f"Personen/{name}", ("person", name), ("faceEngineId", name)), date(year, 1, 1), today, weight))
 
+    feasts = [(when, [who]) for who, _kind, when in EVENTS]  # (Datum, gefeierte Personen)
+    feasts += [(born, [who]) for who, (_, _, _, born, *_rest) in PEOPLE.items() if len(born) == 10]
+    feasts += [(when, [a, b]) for a, b, when, _children in FAMILIES if when]
+    feasts = [(date.fromisoformat(when), [tags.ids[f"Personen/{PEOPLE[w][5]}"] for w in who if PEOPLE[w][5]])
+              for when, who in feasts]
+
     years = list(range(1950, today.year + 1))
     weights = [0.4 if y < 1980 else 1 if y < 2002 else 6 + (y - 2002) * 0.9 for y in years]
     trips = {y: rng.sample(TRIPS, 2) for y in years}
@@ -195,12 +209,14 @@ def _fill(db: sqlite3.Connection, count: int, today: date, rng: random.Random) -
     while number < count:
         year = rng.choices(years, weights)[0]
         occasion = rng.random()
-        place = None
+        place, guests = None, []
         if occasion < 0.45:
             place = rng.choice(trips[year]) if year >= 1970 else None
             day = date(year, 5 if trips[year][0] == place else 8, 1) + timedelta(rng.randrange(14))
         elif occasion < 0.6:
             day = date(year, 12, rng.choice([24, 24, 25, 26]))
+        elif occasion < 0.72 and (feast := _feast(rng, feasts, year)):
+            day, guests = feast
         else:
             day = date(year, 1, 1) + timedelta(rng.randrange(365))
         if day > today:
@@ -215,7 +231,7 @@ def _fill(db: sqlite3.Connection, count: int, today: date, rng: random.Random) -
         for _ in range(min(rng.randint(1, 9) if digital else 1, count - number)):
             number += 1
             _photo(db, rng, number, album, day, digital, place, cast, tags, scanned, colors, picks,
-                   unknown, unconfirmed, ignored)
+                   unknown, unconfirmed, ignored, guests)
     # Ein typischer Fehler: gescanntes Bild mit dem Datum des Scans.
     paul = tags.ids["Personen/Paul Sommer"]
     for image in (1, 2):
@@ -223,8 +239,17 @@ def _fill(db: sqlite3.Connection, count: int, today: date, rng: random.Random) -
         db.execute("INSERT OR IGNORE INTO ImageTags VALUES (?, ?)", (image, paul))
 
 
+def _feast(rng, feasts, year: int) -> tuple[date, list[int]] | None:
+    """Ein besonderer Tag im Jahr ``year``: das Ereignis selbst, sonst ein Jahrestag."""
+    first = [f for f in feasts if f[0].year == year]
+    if first and rng.random() < 0.6:
+        return rng.choice(first)
+    days = [(in_year(day, year), who) for day, who in feasts[len(EVENTS):] if day.year <= year]
+    return rng.choice(days) if days else None
+
+
 def _photo(db, rng, number, album, day, digital, place, cast, tags, scanned, colors, picks,
-           unknown, unconfirmed, ignored) -> None:
+           unknown, unconfirmed, ignored, guests) -> None:
     hour = min(max(int(rng.gauss(14.5, 3.6)), 0), 23)
     taken = datetime(day.year, day.month, day.day, hour, rng.randrange(60), rng.randrange(60))
     video = digital and rng.random() < 0.06
@@ -273,13 +298,13 @@ def _photo(db, rng, number, album, day, digital, place, cast, tags, scanned, col
                    (number, "Familienbild"))
     if not video and rng.random() < 0.9:
         db.execute("INSERT INTO ImageTags VALUES (?, ?)", (number, scanned))
-        _faces(db, rng, number, day, width, height, cast, unknown, unconfirmed, ignored)
+        _faces(db, rng, number, day, width, height, cast, unknown, unconfirmed, ignored, guests)
 
 
-def _faces(db, rng, number, day, width, height, cast, unknown, unconfirmed, ignored) -> None:
+def _faces(db, rng, number, day, width, height, cast, unknown, unconfirmed, ignored, guests) -> None:
     present = [c for c in cast if c[1] <= day <= c[2]]
     people = rng.choices([0, 1, 2, 3, 4, 6, 9], [38, 26, 17, 9, 6, 3, 1])[0]
-    chosen: dict[int, None] = {}
+    chosen: dict[int, None] = {c[0]: None for c in present if c[0] in guests}
     for _ in range(people):
         if present:
             chosen[rng.choices(present, [c[3] for c in present])[0][0]] = None

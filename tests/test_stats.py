@@ -88,7 +88,7 @@ def test_family(family):
     result = family[0].family()
     assert result["max_generations"] == 4
     assert result["family_photos"] == 3 and result["with_photos"] == 5
-    assert result["birthday_photos"] == 1
+    assert result["special_photos"] == 1
     assert [(c["name"], c["date"]) for c in result["conflicts"]] == [("Paul Sommer", "2009-02-14")]
     ages = {a["label"]: a["value"] for a in result["ages"]}
     assert (ages["0–9"], ages["30–39"], ages["50–59"], ages["80–89"]) == (2, 1, 1, 1)

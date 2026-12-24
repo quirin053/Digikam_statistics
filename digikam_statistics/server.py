@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from . import files
 from .app import App, UserError
 from .geo import COUNTRIES_FILE
 from .gramps import GrampsError
@@ -94,8 +96,32 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"error": "Diese Person gibt es in digiKam nicht."}, 404)
             else:
                 self._json(statistics.person(int(parts[2])))
+        elif len(parts) == 3 and parts[1] == "photo" and parts[2].isdigit():
+            self._photo(int(parts[2]))
         else:
             self._json({"error": "Nicht gefunden."}, 404)
+
+    def _photo(self, number: int) -> None:
+        """Die Bilddatei selbst. Erreichbar sind nur Fotos, die in der Datenbank stehen."""
+        library = self.server.app.library
+        photo = library.by_id.get(number) if library else None
+        file = files.locate(library, photo) if photo else None
+        if file is None:
+            self._json({"error": "Diese Bilddatei ist gerade nicht erreichbar."}, 404)
+            return
+        try:
+            kind, stream = files.image_type(file), file.open("rb")
+        except OSError:
+            self._json({"error": "Diese Bilddatei lässt sich nicht lesen."}, 404)
+            return
+        with stream:
+            if kind is None:
+                self._json({"error": "Dieses Format kann der Browser nicht anzeigen."}, 415)
+                return
+            size = stream.seek(0, 2)
+            stream.seek(0)
+            self._headers(kind, size)
+            shutil.copyfileobj(stream, self.wfile, 256 * 1024)
 
     def _post(self) -> None:
         length = int(self.headers.get("Content-Length") or 0)
@@ -151,18 +177,23 @@ class Handler(BaseHTTPRequestHandler):
         self._send(json.dumps(data, ensure_ascii=False).encode(), "application/json; charset=utf-8", status=status)
 
     def _send(self, body: bytes, kind: str, extra: dict | None = None, status: int = 200) -> None:
+        self._headers(kind, len(body), extra, status)
+        self.wfile.write(body)
+
+    def _headers(self, kind: str, length: int, extra: dict | None = None, status: int = 200) -> None:
         self.send_response(status)
         self.send_header("Content-Type", kind)
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Length", str(length))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
+        # Fremde Seiten dürfen Fotos auch nicht über <img> einbinden.
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Content-Security-Policy",
                          "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'")
         for key, value in (extra or {}).items():
             self.send_header(key, value)
         self.end_headers()
-        self.wfile.write(body)
 
 
 class Server(ThreadingHTTPServer):

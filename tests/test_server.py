@@ -1,32 +1,11 @@
-import http.client
 import json
-import threading
 
 import pytest
 
-from digikam_statistics.server import Server
-
 
 @pytest.fixture
-def request_(app):
-    server = Server(app, 0)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    port = server.server_address[1]
-
-    def send(method, path, body=None, **headers):
-        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-        values = {"Host": f"127.0.0.1:{port}"} | {k.replace("_", "-"): v for k, v in headers.items()}
-        if body is not None:
-            values.setdefault("Content-Type", "application/json")
-        connection.request(method, path, None if body is None else json.dumps(body), values)
-        response = connection.getresponse()
-        raw = response.read()
-        connection.close()
-        return response.status, raw
-
-    yield send
-    server.shutdown()
-    server.server_close()
+def request_(serve, app):
+    return serve(app)
 
 
 def test_pages_and_api(request_):

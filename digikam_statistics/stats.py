@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, time, timedelta
 from functools import cached_property
 from itertools import combinations
 from statistics import median
@@ -14,6 +14,7 @@ from .digikam import CONFIRMED, IGNORED, UNCONFIRMED, UNKNOWN, Library, Photo
 from .gramps import Person, Tree
 from .kinship import CATEGORY_LABELS, PARTNER, SELF, Kinship
 from .links import alive
+from .occasions import BIRTHDAY, Calendar, Occasion, in_year
 
 NOWHERE = "Auf See / nicht zugeordnet"
 WEEKDAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
@@ -71,12 +72,13 @@ def span(years) -> list[int]:
 class Statistics:
     """Alle Auswertungen für eine Filtereinstellung."""
 
-    SECTIONS = ("overview", "time", "faces", "people", "family", "places", "camera", "organize")
+    SECTIONS = ("overview", "time", "faces", "people", "family", "special", "places", "camera", "organize")
 
     def __init__(self, library: Library, filters: Filters = Filters(), *, tree: Tree | None = None,
                  handles: dict[int, str] | None = None, kinship: Kinship | None = None,
                  home: str | None = None, today: date | None = None) -> None:
         self.library = library
+        self.filters = filters
         self.photos = [p for p in library.photos if filters.accept(p, library)]
         self.tree = tree
         self.handles = handles or {}
@@ -351,7 +353,7 @@ class Statistics:
             "name": person.name, "id": person.id, "life": life(person),
             "relation": self.kinship.relation(self.home, handle).label if self.home else None,
             "ages": [{"label": str(a), "value": ages[a]} for a in span([0, *ages])] if ages else [],
-            "covered": covered,
+            "covered": covered, "events": self._events(handle),
             "parents": relatives(tree.parents(handle)), "partners": relatives(tree.partners(handle)),
             "siblings": relatives(tree.siblings(handle)), "children": relatives(tree.children(handle)),
         }
@@ -382,7 +384,6 @@ class Statistics:
         ages: Counter = Counter()
         extremes = []
         conflicts = []
-        birthdays = 0
         for handle, pictures in shots.items():
             person = tree.persons[handle]
             seen = []
@@ -397,8 +398,6 @@ class Statistics:
                 if years is not None and years >= 0:
                     seen.append(years)
                     ages[min(years // 10, 10)] += 1
-                born = person.birth.exact if person.birth else None
-                birthdays += bool(born and (born.month, born.day) == (day.month, day.day) and day.year > born.year)
             if seen:
                 extremes.append({"name": person.name, "person": self._tags_of[handle][0],
                                  "youngest": min(seen), "oldest": max(seen), "photos": len(pictures)})
@@ -454,7 +453,7 @@ class Statistics:
             "max_generations": chains[0][0] if chains else (1 if members else 0),
             "decades": decade_rows, "surnames": top(surnames, 12),
             "conflicts": sorted(conflicts, key=lambda c: (c["name"], c["date"]))[:200],
-            "conflict_count": len(conflicts), "birthday_photos": birthdays,
+            "conflict_count": len(conflicts), "special_photos": len(self.special_photos),
             "birthdays": self._upcoming(shots), "relations": [], "generations": [], "missing": [],
         }
         if self.home:
@@ -497,14 +496,85 @@ class Statistics:
             if not born or person.dead or not alive(self.tree, handle, self.today):
                 continue
             for year in (self.today.year, self.today.year + 1):
-                try:
-                    day = born.replace(year=year)
-                except ValueError:  # 29. Februar
-                    day = date(year, 3, 1)
+                day = in_year(born, year)
                 if 0 <= (day - self.today).days <= 60:
                     rows.append({"date": day.isoformat(), "name": person.name, "age": year - born.year,
                                  "photos": len(pictures), "person": self._tags_of[handle][0]})
         return sorted(rows, key=lambda r: (r["date"], r["name"]))
+
+    # --- Besondere Tage ---
+
+    @cached_property
+    def calendar(self) -> Calendar:
+        return Calendar(self.tree)
+
+    @cached_property
+    def special_photos(self) -> list[tuple[Photo, list[Occasion]]]:
+        """Fotos vom Ehrentag einer Person, auf denen sie selbst zu sehen ist."""
+        if not self.tree:
+            return []
+        found = []
+        for photo in self.dated:
+            # Der 1. Januar, 0 Uhr, steht bei Scans meist für „nur das Jahr ist bekannt“.
+            if (photo.date.month, photo.date.day, photo.date.time()) == (1, 1, time()):
+                continue
+            present = {self.handles[t] for t in photo.persons if t in self.handles}
+            if present and (occasions := self.calendar.on(photo.date.date(), present)):
+                found.append((photo, occasions))
+        return found
+
+    def _events(self, handle: str | None = None) -> list[dict]:
+        """Die Fotos je Tag und Anlass gebündelt, neueste zuerst."""
+        groups: dict[tuple[date, Occasion], list[Photo]] = defaultdict(list)
+        for photo, occasions in self.special_photos:
+            for occasion in occasions:
+                if handle is None or handle in occasion.handles:
+                    groups[photo.date.date(), occasion].append(photo)
+        rows = []
+        for (day, occasion), shots in groups.items():
+            shots.sort(key=lambda p: (-p.rating, p.date, p.id))  # die besten als Vorschau
+            rows.append({
+                "date": day.isoformat(), "kind": occasion.kind, "title": occasion.title,
+                "persons": [{"name": self.tree.persons[h].name, "person": self._tags_of.get(h, [None])[0]}
+                            for h in occasion.handles],
+                "photos": [{"id": p.id, "path": self.library.photo_path(p), "kind": p.kind} for p in shots]})
+        rows.sort(key=lambda r: (r["title"], [p["name"] for p in r["persons"]]))
+        rows.sort(key=lambda r: r["date"], reverse=True)
+        return rows
+
+    def special(self) -> dict:
+        if not self.tree or not self.handles:
+            return {"connected": bool(self.tree), "linked": 0}
+        found = self.special_photos
+        kinds: Counter = Counter()
+        years: Counter = Counter()
+        celebrated: dict[str, dict[date, int]] = defaultdict(Counter)
+        for photo, occasions in found:
+            years[photo.date.year] += 1
+            kinds.update({o.kind for o in occasions})
+            for occasion in occasions:
+                if occasion.kind == BIRTHDAY:
+                    celebrated[occasion.handles[0]][photo.date.date()] += 1
+        rows = []
+        last = self.today
+        if self.filters.year_to is not None and self.filters.year_to < last.year:
+            last = date(self.filters.year_to, 12, 31)
+        for handle in self._tags_of:
+            days, possible = celebrated.get(handle, {}), self.calendar.birthdays(handle, self.filters.year_from, last)
+            if days or (possible and self._photos_of(handle)):
+                rows.append({"name": self.tree.persons[handle].name, "person": self._tags_of[handle][0],
+                             "with": len(days), "of": len(possible) if possible is not None else None,
+                             "share": share(len(days), len(possible)) if possible else None,
+                             "photos": sum(days.values()), "last": max(days).isoformat() if days else None})
+        rows.sort(key=lambda r: (-r["with"], -r["photos"], r["name"]))
+        events = self._events()
+        return {
+            "connected": True, "linked": len(self.handles), "total": len(found), "of": len(self.photos),
+            "days": len({e["date"] for e in events}), "kinds": top(kinds),
+            "years": [{"label": str(y), "value": years[y]} for y in span(years)],
+            "birthdays": rows, "events": events,
+            "exact": sum(h in self.calendar.births for h in self._tags_of), "relatives": len(self._tags_of),
+        }
 
     # --- Orte ---
 

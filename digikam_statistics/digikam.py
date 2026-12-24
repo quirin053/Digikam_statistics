@@ -13,6 +13,7 @@ import sqlite3
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import cached_property
 from pathlib import Path
 
 DB_NAME = "digikam4.db"
@@ -84,6 +85,7 @@ class Library:
     uuid: str
     schema: int
     roots: dict[int, str]
+    locations: dict[int, tuple[str, str]]  # Sammlung -> (identifier, specificPath)
     albums: dict[int, Album]
     tags: dict[int, tuple[str, int]]  # id -> (Name, Eltern-ID)
     persons: dict[int, str]  # Tag-ID -> Name
@@ -97,6 +99,10 @@ class Library:
             name, tag = self.tags[tag]
             parts.append(name)
         return "/".join(reversed(parts))
+
+    @cached_property
+    def by_id(self) -> dict[int, Photo]:
+        return {p.id: p for p in self.photos}
 
     def photo_path(self, photo: Photo) -> str:
         album = self.albums.get(photo.album)
@@ -224,8 +230,10 @@ def load(path: str | Path) -> Library:
 
 def _read(db: sqlite3.Connection, path: Path) -> Library:
     settings = dict(db.execute("SELECT keyword, value FROM Settings"))
-    roots = {i: label or specific or f"Sammlung {i}"
-             for i, label, specific in db.execute("SELECT id, label, specificPath FROM AlbumRoots")}
+    roots, locations = {}, {}
+    for i, label, identifier, specific in db.execute("SELECT id, label, identifier, specificPath FROM AlbumRoots"):
+        roots[i] = label or specific or f"Sammlung {i}"
+        locations[i] = (identifier or "", specific or "/")
     albums = {row[0]: Album(row[0], row[1], row[2] or "/", row[3] or "")
               for row in db.execute("SELECT id, albumRoot, relativePath, caption FROM Albums")}
     tags = {i: (name, pid or 0) for i, pid, name in db.execute("SELECT id, pid, name FROM Tags")}
@@ -316,7 +324,7 @@ def _read(db: sqlite3.Connection, path: Path) -> Library:
 
     return Library(
         path=path, uuid=settings.get("databaseUUID") or str(path), schema=int(settings.get("DBVersion") or 0),
-        roots=roots, albums=albums, tags={t: v for t, v in tags.items() if t not in internal},
+        roots=roots, locations=locations, albums=albums, tags={t: v for t, v in tags.items() if t not in internal},
         persons=persons, photos=list(photos.values()),
     )
 

@@ -1,4 +1,7 @@
+import http.client
+import json
 import sqlite3
+import threading
 from datetime import date
 from pathlib import Path
 
@@ -6,6 +9,7 @@ import pytest
 
 from digikam_statistics import demo, digikam, gramps
 from digikam_statistics.app import App
+from digikam_statistics.server import Server
 
 FIXTURES = Path(__file__).parent / "fixtures"
 TODAY = date(2025, 6, 15)
@@ -44,7 +48,8 @@ class Builder:
         self.db = sqlite3.connect(path)
         self.db.executescript(demo.SCHEMA)
         self.db.execute("INSERT INTO Settings VALUES ('databaseUUID', '{test}')")
-        self.db.execute("INSERT INTO AlbumRoots VALUES (1, 'Fotos', 0, 1, 'x', '/', 2)")
+        self.db.execute("INSERT INTO AlbumRoots VALUES (1, 'Fotos', 0, 1, ?, '/', 2)",
+                        (f"volumeid:?path={path.parent}",))
         self.db.execute("INSERT INTO Albums (id, albumRoot, relativePath) VALUES (1, 1, '/A')")
         self.tag("People")
         self.unknown = self.tag("Unknown", 1, person="", unknownPerson="")
@@ -84,3 +89,33 @@ class Builder:
 @pytest.fixture
 def builder(tmp_path):
     return Builder(tmp_path / "digikam4.db")
+
+
+@pytest.fixture
+def serve():
+    """Startet einen Server zu einer App oder Datenbank und liefert die Anfragefunktion."""
+    running = []
+
+    def start(app):
+        server = Server(app if isinstance(app, App) else App(app, folder=Path(app).parent / "config"), 0)
+        running.append(server)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        port = server.server_address[1]
+
+        def send(method, path, body=None, full=False, **headers):
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            values = {"Host": f"127.0.0.1:{port}"} | {k.replace("_", "-"): v for k, v in headers.items()}
+            if body is not None:
+                values.setdefault("Content-Type", "application/json")
+            connection.request(method, path, None if body is None else json.dumps(body), values)
+            response = connection.getresponse()
+            raw = response.read()
+            connection.close()
+            return (response.status, raw, response.headers) if full else (response.status, raw)
+
+        return send
+
+    yield start
+    for server in running:
+        server.shutdown()
+        server.server_close()

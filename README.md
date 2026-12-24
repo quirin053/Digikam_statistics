@@ -44,7 +44,8 @@ aus Gramps.
 | Überblick | Umfang, Zeitraum, Speicherplatz, Aufnahmen pro Jahr, Vollständigkeit der Angaben |
 | Gesichter | Stand der Erkennung (bestätigt, vorgeschlagen, unbekannt, ignoriert), häufigste Personen, Menschen pro Bild, Personen im Lauf der Jahre, wer mit wem, Gesichtsgröße, größte Gruppenbilder, offene Vorschläge |
 | Personen | sortierbare Liste, je Person eine Seite mit Zeitverlauf, Begleitung, Orten, Alben, Lebensalter und engster Familie |
-| Familie | Fotos nach Verwandtschaft, Generation, Lebensalter und Geburtsname, Paare, mehrere Generationen auf einem Bild, nahe Verwandte ohne Foto, Geburtstage, Aufnahmen vor der Geburt oder nach dem Tod |
+| Familie | Fotos nach Verwandtschaft, Generation, Lebensalter und Geburtsname, Paare, mehrere Generationen auf einem Bild, nahe Verwandte ohne Foto, nächste Geburtstage, Aufnahmen vor der Geburt oder nach dem Tod |
+| Besondere Tage | die Fotos selbst: Geburtstage, Hochzeiten, Hochzeitstage, Taufen und Ähnliches, auf denen die betreffende Person zu sehen ist; dazu Anzahl je Anlass und Jahr und wessen Geburtstage festgehalten sind |
 | Zeit | Kalender, Wochentag und Uhrzeit, Jahreslauf, Wachstum, längste Serie und Pause |
 | Orte | Karte, Länder, äußerste Punkte (ohne Onlinedienst) |
 | Kamera & Dateien | Kameras, Objektive, Brennweite, Blende, ISO, Belichtungszeit, Auflösung, Formate |
@@ -59,18 +60,26 @@ Zeitraum, Art der Aufnahme, Person und Sammlung lassen sich für alle Seiten fil
   zählen nur bei den Gesichtern.
 - Bei ungenauen Geburtsdaten („um 1908“) ist das Alter geschätzt. Als unstimmig gilt eine Aufnahme erst, wenn sie auch
   außerhalb des ungenauen Zeitraums liegt.
+- Als besonderer Tag zählt nur, was in Gramps ein taggenaues Datum hat. Mindestens eine der gefeierten Personen muss
+  auf dem Foto sein, bei Hochzeitstagen also einer der Partner. Hochzeitstage enden mit Scheidung oder Tod. Selbst
+  angelegte Ereignistypen wie „Einschulung“ zählen mit. Wer am 29. Februar geboren ist, feiert sonst am 1. März.
+- Aufnahmen vom 1. Januar, exakt 0 Uhr, gelten nicht als besonderer Tag. Scans tragen dieses Datum oft, wenn nur das
+  Jahr bekannt ist.
 - Länder stammen aus vereinfachten Umrissen. Nahe an Grenzen kann die Zuordnung um einige Kilometer danebenliegen.
 
 ## Daten und Privatsphäre
 
-digiKam- und Gramps-Daten werden nur gelesen. Verknüpfungen und Einstellungen liegen in
+digiKam- und Gramps-Daten sowie die Bilddateien werden nur gelesen. Verknüpfungen und Einstellungen liegen in
 `~/.config/digikam-statistics/` (Windows: `%APPDATA%\digikam-statistics`). Der Server ist nur vom eigenen Rechner aus
 erreichbar und weist Anfragen fremder Webseiten ab. Er kennt keine Anmeldung: Auf einem gemeinsam genutzten Rechner
-können andere angemeldete Benutzer die Seite öffnen, solange die App läuft.
+können andere angemeldete Benutzer die Seite samt Fotos öffnen, solange die App läuft.
 
 ## Grenzen
 
 - Unterstützt wird die SQLite-Datenbank von digiKam, nicht MySQL oder MariaDB.
+- Fotos zeigt die App nur in Formaten, die der Browser kennt, vor allem JPEG, PNG und WebP. HEIC und TIFF kann nur
+  Safari. RAW-Dateien und Videos erscheinen mit ihrem Dateinamen, ebenso Fotos auf nicht angeschlossenen Laufwerken und
+  die Beispieldaten der Demo.
 - Die App ist kein natives digiKam-Plugin. Solche Plugins sind in C++ geschrieben und müssen zur jeweiligen
   digiKam-Version passend übersetzt werden.
 

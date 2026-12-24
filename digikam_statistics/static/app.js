@@ -1,6 +1,6 @@
 import { area, bars, columns, h, heatmap, hideTip, map, number, percent, segments, table } from "./charts.js";
 
-const TABS = [["overview", "Überblick"], ["faces", "Gesichter"], ["people", "Personen"], ["family", "Familie"], ["time", "Zeit"],
+const TABS = [["overview", "Überblick"], ["faces", "Gesichter"], ["people", "Personen"], ["family", "Familie"], ["special", "Besondere Tage"], ["time", "Zeit"],
   ["places", "Orte"], ["camera", "Kamera & Dateien"], ["organize", "Ordnung"], ["links", "Gramps verknüpfen"]];
 const MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
 const DAYS = { Mo: "Montag", Di: "Dienstag", Mi: "Mittwoch", Do: "Donnerstag", Fr: "Freitag", Sa: "Samstag", So: "Sonntag" };
@@ -116,6 +116,45 @@ const tiles = (...items) => h("section", { class: "card wide" }, h("div", { clas
 
 const seasonRows = rows => rows.map(r => ({ ...r, label: month(r.label).slice(0, 3), title: month(r.label) }));
 
+// --- Fotos ---
+
+/** Vorschaubild; öffnet das Original. Was der Browser nicht zeigen kann, bleibt als Dateiname stehen. */
+function shot(photo, caption) {
+  const name = photo.path.split("/").at(-1);
+  const blank = text => h("div", { class: "shot blank", title: photo.path }, h("span", {}, text), h("span", { class: "file" }, name));
+  if (photo.kind !== "photo") return blank(photo.kind === "video" ? "Video" : "Audio");
+  const link = h("a", { class: "shot", href: `api/photo/${photo.id}`, target: "_blank", rel: "noopener", title: photo.path },
+    h("img", { loading: "lazy", decoding: "async", src: `api/photo/${photo.id}`, alt: `${caption}, ${name}`,
+      onerror: () => link.replaceWith(blank("Keine Vorschau")) }));
+  return link;
+}
+
+/** Besondere Tage mit ihren Fotos, je sechs auf einmal. */
+function events(rows) {
+  const list = h("ul", { class: "events" }), more = h("div", { class: "actions" });
+  let shown = 0;
+  const item = e => {
+    const names = e.persons.map(p => p.name).join(" & "), caption = `${e.title} ${names} am ${day(e.date)}`;
+    const shots = h("div", { class: "shots" }, e.photos.slice(0, 6).map(p => shot(p, caption)));
+    const rest = e.photos.slice(6);
+    if (rest.length) {
+      const button = h("button", { type: "button", class: "shot", "aria-label": `${plural(rest.length, "weiteres Foto", "weitere Fotos")}: ${caption}`,
+        onclick: () => button.replaceWith(...rest.map(p => shot(p, caption))) }, `+ ${number.format(rest.length)}`);
+      shots.append(button);
+    }
+    return h("li", {}, h("div", {}, h("h3", {}, e.title),
+      h("div", {}, e.persons.flatMap((p, i) => [i ? " & " : "", p.person != null ? h("a", { href: personLink(p) }, p.name) : p.name])),
+      h("div", { class: "sub" }, `${day(e.date)} · ${plural(e.photos.length, "Aufnahme", "Aufnahmen")}`)), shots);
+  };
+  const next = () => {
+    list.append(...rows.slice(shown, shown += 6).map(item));
+    more.replaceChildren(...shown < rows.length ? [h("button", { type: "button", onclick: next }, "Weitere anzeigen"),
+      h("span", { class: "sub" }, `${number.format(shown)} von ${number.format(rows.length)}`)] : []);
+  };
+  next();
+  return h("div", {}, list, more);
+}
+
 // --- Seiten ---
 
 const pages = {
@@ -204,6 +243,7 @@ const pages = {
           g?.covered && tile("Lebensjahre mit Fotos", `${g.covered.years} von ${g.covered.of}`))),
       g && [g.parents, g.partners, g.siblings, g.children].some(x => x.length) ? card("Engste Familie", "Aus dem Stammbaum, mit Fotozahlen aus digiKam",
         h("div", { class: "kin" }, relatives("Eltern", g.parents), relatives("Partner", g.partners), relatives("Geschwister", g.siblings), relatives("Kinder", g.children)), { wide: true }) : null,
+      g?.events.length ? card("Besondere Tage", "Fotos vom eigenen Geburtstag, Hochzeitstag und Ähnlichem", events(g.events), { wide: true }) : null,
       columnCard("Fotos pro Jahr", null, d.years, { go: yearLink }),
       g?.ages.length ? columnCard("Fotos nach Lebensalter", "Alter in Jahren laut Stammbaum", g.ages, { name: "Alter" })
         : columnCard("Fotos im Jahreslauf", null, seasonRows(d.season), { name: "Monat" }),
@@ -227,7 +267,7 @@ const pages = {
         tile("Verknüpfte Personen", `${number.format(d.linked)} von ${number.format(d.digikam_persons)}`, "aus digiKam"),
         tile("Stammbaum mit Fotos", `${number.format(d.with_photos)} von ${number.format(d.tree.persons)}`, "Personen aus Gramps"),
         tile("Generationen auf einem Foto", number.format(d.max_generations), "höchstens"),
-        tile("Geburtstagsfotos", number.format(d.birthday_photos), "am Geburtstag aufgenommen"),
+        tile("An besonderen Tagen", number.format(d.special_photos), h("a", { href: to("special") }, "Geburtstage, Hochzeiten …")),
         tile("Ausgangsperson", name ?? "–", h("a", { href: to("links") }, "ändern"))),
       stack(name ? barCard(`Verwandtschaft von ${name}`, "Fotos je Person, Klick öffnet die Person", d.relations.map(r => ({ ...r, label: `${r.label} · ${r.note}`,
         extra: [{ value: number.format(r.with_home), label: `gemeinsam mit ${name}` }] })),
@@ -255,6 +295,38 @@ const pages = {
       d.conflict_count ? card("Unstimmige Daten", `${plural(d.conflict_count, "Aufnahme liegt", "Aufnahmen liegen")} vor der Geburt oder nach dem Tod. Meist ist das Aufnahmedatum ein Scandatum oder das Gesicht falsch zugeordnet.`,
         table(d.conflicts, [{ key: "name", label: "Person", cell: r => [r.name, h("div", { class: "sub" }, r.life)] },
           { key: "date", label: "Aufnahme", format: day }, { key: "path", label: "Foto", path: true }]), { wide: true }) : null);
+  },
+
+  special(d) {
+    if (!d.connected) return grid(card("Noch kein Stammbaum verbunden",
+      "Geburtstage, Hochzeiten und andere besondere Tage kommen aus Gramps.", h("a", { href: to("links") }, "Stammbaum verbinden"), { wide: true }));
+    if (!d.linked) return grid(card("Noch niemand verknüpft",
+      "Damit die App weiß, wessen Geburtstag es ist, müssen die digiKam-Personen dem Stammbaum zugeordnet sein.",
+      h("a", { href: to("links") }, "Personen verknüpfen"), { wide: true }));
+    const count = kind => d.kinds.find(k => k.label === kind)?.value ?? 0;
+    const holder = h("div");
+    const show = kind => holder.replaceChildren(events(d.events.filter(e => !kind || e.kind === kind)));
+    show("");
+    return grid(
+      tiles(tile("Fotos an besonderen Tagen", number.format(d.total), "mit der Person, um deren Tag es geht", true),
+        tile("Am Geburtstag", number.format(count("Geburtstag"))),
+        tile("Hochzeit und Hochzeitstage", number.format(count("Hochzeit") + count("Hochzeitstag"))),
+        tile("Verschiedene Tage", number.format(d.days)),
+        tile("Taggenau bekannter Geburtstag", `${number.format(d.exact)} von ${number.format(d.relatives)}`, "verknüpfte Personen")),
+      d.events.length ? h("section", { class: "card wide" },
+        h("div", { class: "head" }, h("div", {}, h("h2", {}, "Die Fotos"),
+          h("p", { class: "sub" }, "Neueste zuerst. Ein Klick öffnet das Original.")),
+        h("select", { "aria-label": "Anlass", onchange: e => show(e.target.value) }, h("option", { value: "" }, "Alle Anlässe"),
+          d.kinds.map(k => h("option", { value: k.label }, `${k.label} (${number.format(k.value)})`)))), holder)
+        : card("Keine Treffer", "In dieser Auswahl gibt es kein Foto, das an einem besonderen Tag entstand und die Person selbst zeigt.",
+          h("p", { class: "sub" }, "Gezählt werden nur bestätigte Gesichter und taggenaue Daten im Stammbaum."), { wide: true }),
+      barCard("Nach Anlass", "Taufe, Konfirmation, eigene Ereignistypen: alles, was in Gramps ein genaues Datum hat", d.kinds, { name: "Anlass" }),
+      columnCard("Pro Jahr", null, d.years, { go: yearLink }),
+      card("Wessen Geburtstage sind festgehalten?", "Erlebte Geburtstage, von denen es ein Foto der Person gibt", d.birthdays.length ? table(d.birthdays, [
+        { key: "name", label: "Person", cell: r => h("a", { href: personLink(r) }, r.name) },
+        { key: "with", label: "Mit Foto", numeric: true }, { key: "of", label: "Geburtstage", numeric: true },
+        { key: "share", label: "Anteil", numeric: true, format: percent }, { key: "photos", label: "Fotos", numeric: true },
+        { key: "last", label: "Zuletzt", format: day }], { sortable: true }) : NOTHING(), { wide: true }));
   },
 
   time(d) {
