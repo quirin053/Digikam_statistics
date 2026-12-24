@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "digikam-statistics"
+version = "0.1.0"
+description = "Statistiken zur digiKam-Fotosammlung mit Gramps-Stammbaumanbindung"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+digikam-statistics = "digikam_statistics.cli:main"
+
+[tool.setuptools]
+packages = ["digikam_statistics"]
+
+[tool.setuptools.package-data]
+digikam_statistics = ["static/*", "data/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
