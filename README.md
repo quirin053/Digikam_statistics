@@ -11,8 +11,8 @@ Auswertungen im Browser. Sie braucht nur Python ab 3.10, keine weiteren Pakete u
 ```sh
 git clone https://github.com/quirin053/digikam_statistics.git
 cd digikam_statistics
-python3 -m digikam_statistics --demo   # mit erfundenen Beispieldaten ausprobieren
-python3 -m digikam_statistics          # mit der eigenen Sammlung
+py -m digikam_statistics --demo   # mit erfundenen Beispieldaten ausprobieren
+py -m digikam_statistics          # mit der eigenen Sammlung
 ```
 
 Mit `pipx install .` steht der Befehl `digikam-statistics` dauerhaft zur Verfügung.
